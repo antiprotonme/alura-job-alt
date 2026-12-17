@@ -2024,3 +2024,30 @@ input[type="range"] {
     transition: none !important;
   }
 }
+
+/* === FIX QA MOBILE 44x44px === */
+.intent-tab {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+.escrow-link {
+  min-height: 44px;
+  min-width: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.modal-close {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.modal-backdrop {
+  visibility: hidden;
+}
+
+.modal-backdrop.is-open {
+  visibility: visible;
+}
