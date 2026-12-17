@@ -1,32 +1,51 @@
 "use client";
 
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useState } from "react";
 
 interface HeaderProps {
   theme: "light" | "dark";
   onToggleTheme: () => void;
-  onOpenModal: (type: "login" | "project") => void;
+  onOpenModal?: (type: "login" | "project") => void;
 }
 
 export function Header({ theme, onToggleTheme, onOpenModal }: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const pathname = usePathname();
   const isDark = theme === "dark";
 
   return (
     <header className="site-header">
       <div className="container header-inner">
-        <a href="#inicio" className="brand" aria-label="Oficio, ir al inicio">
+        <Link href="/" className="brand" aria-label="Oficio, ir al inicio">
           <span className="brand-mark" aria-hidden="true" />
           <span>Oficio</span>
-        </a>
+        </Link>
 
         <nav aria-label="Navegación principal">
           <ul className="nav-links">
-            <li><a href="#talento">Explorar talento</a></li>
-            <li><a href="#proyectos">Proyectos por hitos</a></li>
-            <li><a href="#como-funciona">Cómo funciona</a></li>
-            <li><a href="#tarifas">Tarifas</a></li>
-            <li><a href="#empresas">Para empresas</a></li>
+            <li>
+              <Link href="/talento" aria-current={pathname === "/talento" ? "page" : undefined}>
+                Explorar talento
+              </Link>
+            </li>
+            <li>
+              <Link href="/proyectos" aria-current={pathname === "/proyectos" ? "page" : undefined}>
+                Proyectos por hitos
+              </Link>
+            </li>
+            <li>
+              <Link href="/#como-funciona">Cómo funciona</Link>
+            </li>
+            <li>
+              <Link href="/#tarifas">Tarifas</Link>
+            </li>
+            <li>
+              <Link href="/publicar" aria-current={pathname === "/publicar" ? "page" : undefined}>
+                Constructor de hitos
+              </Link>
+            </li>
           </ul>
         </nav>
 
@@ -41,12 +60,18 @@ export function Header({ theme, onToggleTheme, onOpenModal }: HeaderProps) {
             <span aria-hidden="true">{isDark ? "☀" : "☾"}</span>
             <span>{isDark ? "Claro" : "Oscuro"}</span>
           </button>
-          <button type="button" className="btn btn-ghost" onClick={() => onOpenModal("login")}>
-            Iniciar sesión
-          </button>
-          <button type="button" className="btn btn-primary" onClick={() => onOpenModal("project")}>
+          {onOpenModal ? (
+            <button type="button" className="btn btn-ghost" onClick={() => onOpenModal("login")}>
+              Iniciar sesión
+            </button>
+          ) : (
+            <Link href="/#inicio" className="btn btn-ghost">
+              Inicio
+            </Link>
+          )}
+          <Link href="/publicar" className="btn btn-primary">
             Publicar proyecto
-          </button>
+          </Link>
         </div>
 
         <div className="mobile-controls">
@@ -78,33 +103,28 @@ export function Header({ theme, onToggleTheme, onOpenModal }: HeaderProps) {
       <div className={`mobile-drawer ${menuOpen ? "is-open" : ""}`} id="mobileDrawer">
         <div className="container">
           <ul className="mobile-nav-list">
-            <li><a href="#talento" onClick={() => setMenuOpen(false)}>Explorar talento</a></li>
-            <li><a href="#proyectos" onClick={() => setMenuOpen(false)}>Proyectos por hitos</a></li>
-            <li><a href="#como-funciona" onClick={() => setMenuOpen(false)}>Cómo funciona</a></li>
-            <li><a href="#tarifas" onClick={() => setMenuOpen(false)}>Tarifas</a></li>
-            <li><a href="#empresas" onClick={() => setMenuOpen(false)}>Para empresas</a></li>
+            <li><Link href="/talento" onClick={() => setMenuOpen(false)}>Explorar talento</Link></li>
+            <li><Link href="/proyectos" onClick={() => setMenuOpen(false)}>Proyectos por hitos</Link></li>
+            <li><Link href="/#como-funciona" onClick={() => setMenuOpen(false)}>Cómo funciona</Link></li>
+            <li><Link href="/#tarifas" onClick={() => setMenuOpen(false)}>Tarifas</Link></li>
+            <li><Link href="/publicar" onClick={() => setMenuOpen(false)}>Constructor de hitos</Link></li>
           </ul>
           <div className="mobile-drawer-actions">
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => {
-                setMenuOpen(false);
-                onOpenModal("login");
-              }}
-            >
-              Iniciar sesión
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => {
-                setMenuOpen(false);
-                onOpenModal("project");
-              }}
-            >
+            {onOpenModal && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenModal("login");
+                }}
+              >
+                Iniciar sesión
+              </button>
+            )}
+            <Link href="/publicar" className="btn btn-primary" onClick={() => setMenuOpen(false)}>
               Publicar proyecto
-            </button>
+            </Link>
           </div>
         </div>
       </div>
