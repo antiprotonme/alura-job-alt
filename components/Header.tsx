@@ -16,7 +16,9 @@ export function Header({ theme, onToggleTheme, onOpenModal }: HeaderProps) {
   const isDark = theme === "dark";
 
   return (
-    <header className="site-header">
+    <>
+      <a href="#inicio" className="skip-link">Saltar al contenido principal</a>
+      <header className="site-header">
       <div className="container header-inner">
         <Link href="/" className="brand" aria-label="Oficio, ir al inicio">
           <span className="brand-mark" aria-hidden="true" />
@@ -129,5 +131,6 @@ export function Header({ theme, onToggleTheme, onOpenModal }: HeaderProps) {
         </div>
       </div>
     </header>
+    </>
   );
 }

@@ -1965,3 +1965,62 @@
     text-align: left;
   }
 }
+
+/* === FASE 4: PULIDO A11Y, SKIP-LINK Y SCROLLCRAFT === */
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 16px;
+  z-index: 100;
+  background-color: var(--steel-azure);
+  color: #FFFFFF;
+  padding: 12px 18px;
+  border-radius: var(--radius-pill);
+  font-weight: 600;
+  font-size: 0.9375rem;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  transition: transform 140ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.skip-link:focus-visible {
+  top: 16px;
+  outline: 2px solid var(--pumpkin-spice);
+  outline-offset: 2px;
+}
+
+/* Garantía táctil >= 44x44px en enlaces del footer y controles de rango */
+.footer-col a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding-inline: 2px;
+}
+
+input[type="range"] {
+  min-height: 44px;
+  accent-color: var(--pumpkin-spice);
+  cursor: pointer;
+}
+
+/* ScrollCraft reveal GPU-only seguro */
+.reveal-block {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition: opacity 320ms cubic-bezier(0.22, 1, 0.36, 1), transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.reveal-block[data-reveal="pending"] {
+  opacity: 0;
+  transform: translate3d(0, 14px, 0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal-block,
+  .reveal-block[data-reveal="pending"] {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+}

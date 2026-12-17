@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "qa:local": "node scripts/verify-stackblitz.mjs",
+    "qa:playwright": "node scripts/qa-audit.mjs"
   },
   "dependencies": {
     "@types/node": "20.6.2",
