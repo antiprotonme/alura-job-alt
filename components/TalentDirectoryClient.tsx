@@ -1,14 +1,50 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { createClient, isSupabaseConfigured } from "../lib/supabase/client";
 import { DISCIPLINES, DisciplineKey, SPECIALISTS, SpecialistProfile } from "../lib/oficio-data";
 import { Header } from "./Header";
 import { ModalState, OficioModal } from "./OficioModal";
 import { useOficioThemeAndToast } from "../lib/use-oficio-ui";
 
 export function TalentDirectoryClient() {
+  const router = useRouter();
   const { theme, toggleTheme, toast, showToast } = useOficioThemeAndToast();
+  const [roleChecked, setRoleChecked] = useState(!isSupabaseConfigured());
+  const [specialistBlocked, setSpecialistBlocked] = useState(false);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+    const supabase = createClient();
+    let mounted = true;
+    async function checkAccess() {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!mounted) return;
+      if (!user) {
+        setRoleChecked(true);
+        return;
+      }
+      const { data: prof } = await supabase
+        .from("profiles")
+        .select("account_role, is_admin")
+        .eq("id", user.id)
+        .maybeSingle();
+      if (!mounted) return;
+      if (prof && prof.account_role === "specialist" && !prof.is_admin) {
+        setSpecialistBlocked(true);
+        setRoleChecked(true);
+        router.replace("/panel/especialista");
+        return;
+      }
+      setRoleChecked(true);
+    }
+    checkAccess();
+    return () => {
+      mounted = false;
+    };
+  }, [router]);
   const [discipline, setDiscipline] = useState<DisciplineKey>("all");
   const [query, setQuery] = useState("");
   const [maxRate, setMaxRate] = useState<number>(80);
@@ -30,6 +66,31 @@ export function TalentDirectoryClient() {
   const handleOpenProfile = (profile: SpecialistProfile) => {
     setModal({ type: "profile", profile });
   };
+
+  if (!roleChecked || specialistBlocked) {
+    return (
+      <>
+        <Header theme={theme} onToggleTheme={toggleTheme} />
+        <main className="auth-main">
+          <div className="auth-card" style={{ maxWidth: "520px", textAlign: "center" }}>
+            <h1>{specialistBlocked ? "Acceso reservado a clientes" : "Verificando acceso..."}</h1>
+            <p className="auth-subtitle">
+              {specialistBlocked
+                ? "Tu cuenta es de Especialista y ofrece servicios en Oficio. El directorio de talento está reservado para clientes que contratan."
+                : "Validando tu tipo de cuenta en Oficio..."}
+            </p>
+            {specialistBlocked && (
+              <div style={{ marginTop: "1.25rem", display: "flex", justifyContent: "center", gap: "0.75rem" }}>
+                <Link href="/panel/especialista" className="btn btn-primary">
+                  Ir a mi panel Especialista
+                </Link>
+              </div>
+            )}
+          </div>
+        </main>
+      </>
+    );
+  }
 
   return (
     <>

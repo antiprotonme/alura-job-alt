@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState, FormEvent } from "react";
+import { useEffect, useState, FormEvent } from "react";
 import { Header } from "./Header";
 import { useOficioThemeAndToast } from "../lib/use-oficio-ui";
 import { LATAM_COUNTRIES, getCurrencyForCountry } from "../lib/currencies";
@@ -28,6 +28,40 @@ export function AuthPageClient() {
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
   const configured = isSupabaseConfigured();
+  const [checkingSession, setCheckingSession] = useState(configured);
+
+  useEffect(() => {
+    if (!configured) return;
+    const supabase = createClient();
+    let mounted = true;
+    async function redirectIfAuthenticated() {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!mounted) return;
+      if (!user) {
+        setCheckingSession(false);
+        return;
+      }
+      const { data: prof } = await supabase
+        .from("profiles")
+        .select("account_role, is_admin, onboarding_completed")
+        .eq("id", user.id)
+        .maybeSingle();
+      if (!mounted) return;
+      if (!prof || !prof.onboarding_completed) {
+        router.replace("/completar-perfil");
+        return;
+      }
+      if (prof.is_admin) {
+        router.replace("/admin");
+        return;
+      }
+      router.replace(prof.account_role === "client" ? "/panel/cliente" : "/panel/especialista");
+    }
+    redirectIfAuthenticated();
+    return () => {
+      mounted = false;
+    };
+  }, [configured, router]);
   const selectedCurrency = getCurrencyForCountry(countryCode);
 
   async function handleGoogleAuth() {
@@ -111,6 +145,19 @@ export function AuthPageClient() {
     } finally {
       setLoading(false);
     }
+  }
+
+  if (checkingSession) {
+    return (
+      <>
+        <Header theme={theme} onToggleTheme={toggleTheme} />
+        <main id="inicio" className="auth-shell">
+          <div className="container" style={{ maxWidth: "520px", textAlign: "center", padding: "3rem 1rem" }}>
+            <p className="auth-lead">Redirigiendo a tu panel en Oficio...</p>
+          </div>
+        </main>
+      </>
+    );
   }
 
   return (

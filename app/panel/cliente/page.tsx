@@ -1,5 +1,7 @@
-import { PanelGuardClient } from "../../../components/PanelGuardClient";
+import { ClientDashboardClient } from "../../../components/ClientDashboardClient";
+
 export const dynamic = "force-dynamic";
+
 export default function PanelClientePage() {
-  return <PanelGuardClient expected="client" />;
+  return <ClientDashboardClient />;
 }
