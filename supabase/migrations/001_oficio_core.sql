@@ -553,8 +553,10 @@ ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
 -- Políticas esenciales
 DROP POLICY IF EXISTS "profiles_select_public" ON public.profiles;
 CREATE POLICY "profiles_select_public" ON public.profiles FOR SELECT USING (TRUE);
+DROP POLICY IF EXISTS "profiles_insert_own" ON public.profiles;
+CREATE POLICY "profiles_insert_own" ON public.profiles FOR INSERT WITH CHECK (auth.uid() = id);
 DROP POLICY IF EXISTS "profiles_update_own" ON public.profiles;
-CREATE POLICY "profiles_update_own" ON public.profiles FOR UPDATE USING (auth.uid() = id OR public.is_current_user_admin());
+CREATE POLICY "profiles_update_own" ON public.profiles FOR UPDATE USING (auth.uid() = id OR public.is_current_user_admin()) WITH CHECK (auth.uid() = id OR public.is_current_user_admin());
 
 DROP POLICY IF EXISTS "specialist_profiles_select_public" ON public.specialist_profiles;
 CREATE POLICY "specialist_profiles_select_public" ON public.specialist_profiles FOR SELECT USING (TRUE);

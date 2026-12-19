@@ -2268,3 +2268,29 @@ input[type="range"] {
 @media (max-width: 480px) {
   .role-selector-grid { grid-template-columns: 1fr; }
 }
+
+.password-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.password-input {
+  padding-right: 3rem;
+}
+.password-toggle-btn {
+  position: absolute;
+  right: 2px;
+  width: 44px;
+  height: 44px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.password-toggle-btn:hover {
+  color: var(--azure-deep);
+  background: var(--azure-soft);
+}

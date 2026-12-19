@@ -578,8 +578,10 @@ ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
 -- Políticas esenciales
 DROP POLICY IF EXISTS "profiles_select_public" ON public.profiles;
 CREATE POLICY "profiles_select_public" ON public.profiles FOR SELECT USING (TRUE);
+DROP POLICY IF EXISTS "profiles_insert_own" ON public.profiles;
+CREATE POLICY "profiles_insert_own" ON public.profiles FOR INSERT WITH CHECK (auth.uid() = id);
 DROP POLICY IF EXISTS "profiles_update_own" ON public.profiles;
-CREATE POLICY "profiles_update_own" ON public.profiles FOR UPDATE USING (auth.uid() = id OR public.is_current_user_admin());
+CREATE POLICY "profiles_update_own" ON public.profiles FOR UPDATE USING (auth.uid() = id OR public.is_current_user_admin()) WITH CHECK (auth.uid() = id OR public.is_current_user_admin());
 
 DROP POLICY IF EXISTS "specialist_profiles_select_public" ON public.specialist_profiles;
 CREATE POLICY "specialist_profiles_select_public" ON public.specialist_profiles FOR SELECT USING (TRUE);
@@ -833,7 +835,7 @@ export function isSupabaseServerConfigured(): boolean {
 }
 
 export async function createServerSupabaseClient() {
-  const cookieStore = await Promise.resolve(cookies());
+  const cookieStore = await cookies();
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
 
@@ -920,48 +922,68 @@ export const config = {
 `;
 writeFile(path.join(baseRoot, "middleware.ts"), rootMiddlewareTs);
 
-// 6. Auth callback route (Google OAuth + confirmación de correo)
-const authCallbackRouteTs = `import { NextResponse } from "next/server";
-import { createServerSupabaseClient } from "${hasSrcApp ? "@/lib/supabase/server" : "../../../lib/supabase/server"}";
+// 6. Auth callback route (Google OAuth + confirmación de correo — usa cookies de NextRequest)
+const authCallbackRouteTs = `import { createServerClient } from "@supabase/ssr";
+import { NextResponse, type NextRequest } from "next/server";
 
-export async function GET(request: Request) {
+export const dynamic = "force-dynamic";
+
+export async function GET(request: NextRequest) {
   const { searchParams, origin } = new URL(request.url);
   const code = searchParams.get("code");
   const next = searchParams.get("next");
 
-  if (code) {
-    const supabase = await createServerSupabaseClient();
-    const { error } = await supabase.auth.exchangeCodeForSession(code);
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
 
-    if (!error) {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-
-      if (user) {
-        const { data: profile } = await supabase
-          .from("profiles")
-          .select("account_role, is_admin, onboarding_completed")
-          .eq("id", user.id)
-          .single();
-
-        if (!profile || !profile.onboarding_completed) {
-          return NextResponse.redirect(\`\${origin}/completar-perfil\`);
-        }
-        if (next && next.startsWith("/")) {
-          return NextResponse.redirect(\`\${origin}\${next}\`);
-        }
-        if (profile.is_admin) {
-          return NextResponse.redirect(\`\${origin}/admin\`);
-        }
-        return NextResponse.redirect(
-          \`\${origin}\${profile.account_role === "client" ? "/panel/cliente" : "/panel/especialista"}\`
-        );
-      }
-    }
+  if (!code || !url || !anonKey) {
+    return NextResponse.redirect(\`\${origin}/acceso?error=auth_callback\`);
   }
 
-  return NextResponse.redirect(\`\${origin}/acceso?error=auth_callback\`);
+  let redirectTo = \`\${origin}/completar-perfil\`;
+  const cookiesToApply: Array<{ name: string; value: string; options?: Record<string, unknown> }> = [];
+
+  const supabase = createServerClient(url, anonKey, {
+    cookies: {
+      getAll() {
+        return request.cookies.getAll();
+      },
+      setAll(cookiesToSet) {
+        cookiesToSet.forEach((c) => cookiesToApply.push(c));
+      },
+    },
+  });
+
+  const { error } = await supabase.auth.exchangeCodeForSession(code);
+
+  if (!error) {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user) {
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("account_role, is_admin, onboarding_completed")
+        .eq("id", user.id)
+        .single();
+
+      if (!profile || !profile.onboarding_completed) {
+        redirectTo = \`\${origin}/completar-perfil\`;
+      } else if (next && next.startsWith("/")) {
+        redirectTo = \`\${origin}\${next}\`;
+      } else if (profile.is_admin) {
+        redirectTo = \`\${origin}/admin\`;
+      } else {
+        redirectTo = \`\${origin}\${profile.account_role === "client" ? "/panel/cliente" : "/panel/especialista"}\`;
+      }
+    }
+  } else {
+    redirectTo = \`\${origin}/acceso?error=auth_callback\`;
+  }
+
+  const response = NextResponse.redirect(redirectTo);
+  cookiesToApply.forEach(({ name, value, options }) => {
+    response.cookies.set(name, value, options);
+  });
+  return response;
 }
 `;
 writeFile(path.join(appRoot, "auth/callback/route.ts"), authCallbackRouteTs);
@@ -989,6 +1011,7 @@ export function AuthPageClient() {
   const [countryCode, setCountryCode] = useState("BO");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(
     searchParams.get("error") ? "No se pudo completar el acceso. Intenta nuevamente." : null
@@ -1075,7 +1098,7 @@ export function AuthPageClient() {
         }
       }
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : "Ocurrió un error al autenticar.");
+      setErrorMsg((err as { message?: string })?.message || "Ocurrió un error al autenticar.");
     } finally {
       setLoading(false);
     }
@@ -1222,17 +1245,39 @@ export function AuthPageClient() {
 
               <div className="auth-field">
                 <label className="auth-label" htmlFor="authPassword">Contraseña</label>
-                <input
-                  id="authPassword"
-                  type="password"
-                  required
-                  minLength={6}
-                  autoComplete={mode === "login" ? "current-password" : "new-password"}
-                  className="auth-input"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Mínimo 6 caracteres"
-                />
+                <div className="password-input-wrap">
+                  <input
+                    id="authPassword"
+                    type={showPassword ? "text" : "password"}
+                    required
+                    minLength={6}
+                    autoComplete={mode === "login" ? "current-password" : "new-password"}
+                    className="auth-input password-input"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Mínimo 6 caracteres"
+                  />
+                  <button
+                    type="button"
+                    className="password-toggle-btn"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? "Ocultar contraseña" : "Mostrar contraseña"}
+                    aria-pressed={showPassword}
+                  >
+                    {showPassword ? (
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+                        <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+                        <line x1="1" y1="1" x2="23" y2="23" />
+                      </svg>
+                    ) : (
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                        <circle cx="12" cy="12" r="3" />
+                      </svg>
+                    )}
+                  </button>
+                </div>
               </div>
 
               <button type="submit" className="btn btn-primary auth-submit" disabled={loading}>
@@ -1274,24 +1319,63 @@ export default function AccesoPage() {
 `;
 writeFile(path.join(appRoot, "acceso/page.tsx"), accesoPageTsx);
 
-// 8. Pantalla /completar-perfil (onboarding para Google OAuth)
+// 8. Pantalla /completar-perfil (onboarding seguro sin depender de next/headers cookies)
 const onboardingClientTsx = `"use client";
 
 import { useRouter } from "next/navigation";
-import { useState, FormEvent } from "react";
+import { useEffect, useState, FormEvent } from "react";
 import { Header } from "./Header";
 import { useOficioThemeAndToast } from "../lib/use-oficio-ui";
 import { LATAM_COUNTRIES, getCurrencyForCountry } from "../lib/currencies";
-import { createClient } from "../lib/supabase/client";
+import { createClient, isSupabaseConfigured } from "../lib/supabase/client";
 
-export function OnboardingClient({ initialName }: { initialName: string }) {
+export function OnboardingClient() {
   const { theme, toggleTheme } = useOficioThemeAndToast();
   const router = useRouter();
+  const [checking, setChecking] = useState(true);
   const [accountRole, setAccountRole] = useState<"specialist" | "client">("specialist");
-  const [fullName, setFullName] = useState(initialName);
+  const [fullName, setFullName] = useState("");
   const [countryCode, setCountryCode] = useState("BO");
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      if (!isSupabaseConfigured()) {
+        router.replace("/acceso");
+        return;
+      }
+      const supabase = createClient();
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) {
+        router.replace("/acceso");
+        return;
+      }
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("full_name, account_role, country_code, onboarding_completed, is_admin")
+        .eq("id", user.id)
+        .maybeSingle();
+
+      if (!active) return;
+
+      if (profile?.onboarding_completed) {
+        if (profile.is_admin) router.replace("/admin");
+        else router.replace(profile.account_role === "client" ? "/panel/cliente" : "/panel/especialista");
+        return;
+      }
+
+      setFullName(profile?.full_name || user.user_metadata?.full_name || user.user_metadata?.name || "");
+      if (profile?.account_role === "client" || profile?.account_role === "specialist") {
+        setAccountRole(profile.account_role);
+      }
+      if (profile?.country_code) setCountryCode(profile.country_code);
+      setChecking(false);
+    }
+    load();
+    return () => { active = false; };
+  }, [router]);
 
   async function handleComplete(e: FormEvent) {
     e.preventDefault();
@@ -1307,16 +1391,23 @@ export function OnboardingClient({ initialName }: { initialName: string }) {
       }
 
       const localCurrency = getCurrencyForCountry(countryCode);
-      const { error } = await supabase
+      const { data: existing } = await supabase
         .from("profiles")
-        .update({
-          account_role: accountRole,
-          full_name: fullName.trim(),
-          country_code: countryCode,
-          local_currency: localCurrency,
-          onboarding_completed: true,
-        })
-        .eq("id", userData.user.id);
+        .select("id")
+        .eq("id", userData.user.id)
+        .maybeSingle();
+
+      const payload = {
+        account_role: accountRole,
+        full_name: fullName.trim(),
+        country_code: countryCode,
+        local_currency: localCurrency,
+        onboarding_completed: true,
+      };
+
+      const { error } = existing
+        ? await supabase.from("profiles").update(payload).eq("id", userData.user.id)
+        : await supabase.from("profiles").insert({ id: userData.user.id, ...payload });
 
       if (error) throw error;
 
@@ -1335,7 +1426,7 @@ export function OnboardingClient({ initialName }: { initialName: string }) {
       router.push(accountRole === "client" ? "/panel/cliente" : "/panel/especialista");
       router.refresh();
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : "No se pudo guardar tu perfil.");
+      setErrorMsg((err as { message?: string })?.message || "No se pudo guardar tu perfil.");
       setLoading(false);
     }
   }
@@ -1346,68 +1437,74 @@ export function OnboardingClient({ initialName }: { initialName: string }) {
       <main id="inicio" className="auth-shell">
         <div className="container" style={{ maxWidth: "580px" }}>
           <section className="auth-card">
-            <h1 className="auth-heading" style={{ fontSize: "1.6rem", marginBottom: "0.4rem" }}>
-              Completa tu cuenta en Oficio
-            </h1>
-            <p className="auth-lead" style={{ marginBottom: "1.25rem" }}>
-              Elige tu tipo de cuenta exclusivo y tu país para configurar tu moneda local.
-            </p>
-            {errorMsg && <div className="auth-alert auth-alert-error" role="alert">{errorMsg}</div>}
-            <form onSubmit={handleComplete} className="auth-form">
-              <div className="auth-field">
-                <span className="auth-label">Tipo de cuenta (no intercambiable después)</span>
-                <div className="role-selector-grid">
-                  <button
-                    type="button"
-                    className={\`role-option-card \${accountRole === "specialist" ? "is-selected" : ""}\`}
-                    onClick={() => setAccountRole("specialist")}
-                  >
-                    <strong>Especialista</strong>
-                    <span>Ofrece tu trabajo por hitos y cobra de forma segura.</span>
+            {checking ? (
+              <p className="auth-lead">Verificando tu sesión...</p>
+            ) : (
+              <>
+                <h1 className="auth-heading" style={{ fontSize: "1.6rem", marginBottom: "0.4rem" }}>
+                  Completa tu cuenta en Oficio
+                </h1>
+                <p className="auth-lead" style={{ marginBottom: "1.25rem" }}>
+                  Elige tu tipo de cuenta exclusivo y tu país para configurar tu moneda local.
+                </p>
+                {errorMsg && <div className="auth-alert auth-alert-error" role="alert">{errorMsg}</div>}
+                <form onSubmit={handleComplete} className="auth-form">
+                  <div className="auth-field">
+                    <span className="auth-label">Tipo de cuenta (no intercambiable después)</span>
+                    <div className="role-selector-grid">
+                      <button
+                        type="button"
+                        className={\`role-option-card \${accountRole === "specialist" ? "is-selected" : ""}\`}
+                        onClick={() => setAccountRole("specialist")}
+                      >
+                        <strong>Especialista</strong>
+                        <span>Ofrece tu trabajo por hitos y cobra de forma segura.</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={\`role-option-card \${accountRole === "client" ? "is-selected" : ""}\`}
+                        onClick={() => setAccountRole("client")}
+                      >
+                        <strong>Cliente</strong>
+                        <span>Publica proyectos y aprueba entregas hito por hito.</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="auth-field">
+                    <label className="auth-label" htmlFor="onbName">Nombre completo</label>
+                    <input
+                      id="onbName"
+                      type="text"
+                      required
+                      className="auth-input"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="auth-field">
+                    <label className="auth-label" htmlFor="onbCountry">País</label>
+                    <select
+                      id="onbCountry"
+                      className="auth-input"
+                      value={countryCode}
+                      onChange={(e) => setCountryCode(e.target.value)}
+                    >
+                      {LATAM_COUNTRIES.map((c) => (
+                        <option key={c.countryCode} value={c.countryCode}>
+                          {c.countryName} ({c.currency})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <button type="submit" className="btn btn-primary auth-submit" disabled={loading}>
+                    {loading ? "Guardando..." : "Ir a mi panel"}
                   </button>
-                  <button
-                    type="button"
-                    className={\`role-option-card \${accountRole === "client" ? "is-selected" : ""}\`}
-                    onClick={() => setAccountRole("client")}
-                  >
-                    <strong>Cliente</strong>
-                    <span>Publica proyectos y aprueba entregas hito por hito.</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="auth-field">
-                <label className="auth-label" htmlFor="onbName">Nombre completo</label>
-                <input
-                  id="onbName"
-                  type="text"
-                  required
-                  className="auth-input"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                />
-              </div>
-
-              <div className="auth-field">
-                <label className="auth-label" htmlFor="onbCountry">País</label>
-                <select
-                  id="onbCountry"
-                  className="auth-input"
-                  value={countryCode}
-                  onChange={(e) => setCountryCode(e.target.value)}
-                >
-                  {LATAM_COUNTRIES.map((c) => (
-                    <option key={c.countryCode} value={c.countryCode}>
-                      {c.countryName} ({c.currency})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <button type="submit" className="btn btn-primary auth-submit" disabled={loading}>
-                {loading ? "Guardando..." : "Ir a mi panel"}
-              </button>
-            </form>
+                </form>
+              </>
+            )}
           </section>
         </div>
       </main>
@@ -1417,37 +1514,17 @@ export function OnboardingClient({ initialName }: { initialName: string }) {
 `;
 writeFile(path.join(baseRoot, "components/OnboardingClient.tsx"), onboardingClientTsx);
 
-const completarPerfilPageTsx = `import { redirect } from "next/navigation";
-import { createServerSupabaseClient, isSupabaseServerConfigured } from "${hasSrcApp ? "@/lib/supabase/server" : "../../lib/supabase/server"}";
-import { OnboardingClient } from "${hasSrcApp ? "@/components/OnboardingClient" : "../../components/OnboardingClient"}";
+const completarPerfilPageTsx = `import { OnboardingClient } from "${hasSrcApp ? "@/components/OnboardingClient" : "../../components/OnboardingClient"}";
 
-export default async function CompletarPerfilPage() {
-  if (!isSupabaseServerConfigured()) {
-    redirect("/acceso");
-  }
-  const supabase = await createServerSupabaseClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+export const dynamic = "force-dynamic";
 
-  if (!user) redirect("/acceso");
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("full_name, account_role, onboarding_completed")
-    .eq("id", user.id)
-    .single();
-
-  if (profile?.onboarding_completed) {
-    redirect(profile.account_role === "client" ? "/panel/cliente" : "/panel/especialista");
-  }
-
-  return <OnboardingClient initialName={profile?.full_name || user.user_metadata?.full_name || ""} />;
+export default function CompletarPerfilPage() {
+  return <OnboardingClient />;
 }
 `;
 writeFile(path.join(appRoot, "completar-perfil/page.tsx"), completarPerfilPageTsx);
 
-// 9. Rutas base protegidas de Fase 5A para probar Auth + redirección por rol exclusivo
+// 9. Rutas base protegidas de Fase 5A (usan cliente de navegador sincronizado con middleware, 0 errores requestAsyncStorage)
 const signOutBtnTsx = `"use client";
 
 import { useRouter } from "next/navigation";
@@ -1470,126 +1547,138 @@ export function SignOutButton() {
 `;
 writeFile(path.join(baseRoot, "components/SignOutButton.tsx"), signOutBtnTsx);
 
-const panelEspecialistaPageTsx = `import Link from "next/link";
-import { redirect } from "next/navigation";
-import { createServerSupabaseClient, isSupabaseServerConfigured } from "${hasSrcApp ? "@/lib/supabase/server" : "../../../lib/supabase/server"}";
-import { SignOutButton } from "${hasSrcApp ? "@/components/SignOutButton" : "../../../components/SignOutButton"}";
+const panelGuardClientTsx = `"use client";
 
-export default async function PanelEspecialistaPage() {
-  if (!isSupabaseServerConfigured()) redirect("/acceso");
-  const supabase = await createServerSupabaseClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) redirect("/acceso");
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { Header } from "./Header";
+import { SignOutButton } from "./SignOutButton";
+import { useOficioThemeAndToast } from "../lib/use-oficio-ui";
+import { createClient, isSupabaseConfigured } from "../lib/supabase/client";
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("full_name, account_role, country_code, local_currency, onboarding_completed")
-    .eq("id", user.id)
-    .single();
+interface ProfileRow {
+  full_name: string;
+  account_role: "client" | "specialist";
+  country_code: string;
+  local_currency: string;
+  is_admin: boolean;
+  onboarding_completed: boolean;
+}
 
-  if (!profile?.onboarding_completed) redirect("/completar-perfil");
-  if (profile.account_role !== "specialist") redirect("/panel/cliente");
+export function PanelGuardClient({ expected }: { expected: "specialist" | "client" | "admin" }) {
+  const { theme, toggleTheme } = useOficioThemeAndToast();
+  const router = useRouter();
+  const [profile, setProfile] = useState<ProfileRow | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    async function check() {
+      if (!isSupabaseConfigured()) {
+        router.replace("/acceso");
+        return;
+      }
+      const supabase = createClient();
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) {
+        router.replace("/acceso");
+        return;
+      }
+      const { data } = await supabase
+        .from("profiles")
+        .select("full_name, account_role, country_code, local_currency, is_admin, onboarding_completed")
+        .eq("id", user.id)
+        .maybeSingle();
+
+      if (!active) return;
+
+      if (!data || !data.onboarding_completed) {
+        router.replace("/completar-perfil");
+        return;
+      }
+      if (expected === "admin" && !data.is_admin) {
+        router.replace(data.account_role === "client" ? "/panel/cliente" : "/panel/especialista");
+        return;
+      }
+      if (expected === "specialist" && data.account_role !== "specialist") {
+        router.replace("/panel/cliente");
+        return;
+      }
+      if (expected === "client" && data.account_role !== "client") {
+        router.replace("/panel/especialista");
+        return;
+      }
+
+      setProfile(data as ProfileRow);
+      setLoading(false);
+    }
+    check();
+    return () => { active = false; };
+  }, [expected, router]);
+
+  const title =
+    expected === "admin"
+      ? "Consola /admin conectada"
+      : expected === "client"
+      ? "Panel Cliente conectado"
+      : "Panel Especialista conectado";
+
+  const nextNote =
+    expected === "admin"
+      ? "En la Fase 5D conectaremos aquí los 5 módulos operativos: Pagos QR, Retiros, Disputas y Reseñas, Verificaciones y Auditoría."
+      : expected === "client"
+      ? "En la Fase 5C activaremos aquí el Dashboard de Cliente, Mis Proyectos (3 pestañas), Propuestas y Escrow."
+      : "En la Fase 5B activaremos aquí todas las vistas del Dashboard de Especialista, Mensajes y Portafolio/Cursos.";
 
   return (
-    <main className="container" style={{ padding: "3rem 1rem", maxWidth: "820px" }}>
-      <div className="auth-card">
-        <h1 className="auth-heading" style={{ fontSize: "1.7rem" }}>Panel Especialista conectado</h1>
-        <p className="auth-lead" style={{ margin: "0.5rem 0 1.25rem" }}>
-          Sesión activa en Supabase para <strong>{profile.full_name}</strong> · País: <strong>{profile.country_code}</strong> · Moneda local: <strong>{profile.local_currency}</strong> (y USD internacional).
-        </p>
-        <p style={{ color: "var(--text-secondary)", marginBottom: "1.5rem" }}>
-          La autenticación y la base de datos de Fase 5A están operativas. En la Fase 5B activaremos aquí todas las vistas del Dashboard de Especialista, Mensajes y Portafolio/Cursos.
-        </p>
-        <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
-          <Link href="/" className="btn btn-primary">Volver al inicio</Link>
-          <SignOutButton />
+    <>
+      <Header theme={theme} onToggleTheme={toggleTheme} />
+      <main id="inicio" className="container" style={{ padding: "3rem 1rem", maxWidth: "820px" }}>
+        <div className="auth-card">
+          {loading || !profile ? (
+            <p className="auth-lead">Cargando tu sesión de Oficio...</p>
+          ) : (
+            <>
+              <h1 className="auth-heading" style={{ fontSize: "1.7rem" }}>{title}</h1>
+              <p className="auth-lead" style={{ margin: "0.5rem 0 1.25rem" }}>
+                Sesión activa en Supabase para <strong>{profile.full_name}</strong> · País: <strong>{profile.country_code}</strong> · Moneda local: <strong>{profile.local_currency}</strong> (y USD internacional).
+              </p>
+              <p style={{ color: "var(--text-secondary)", marginBottom: "1.5rem" }}>{nextNote}</p>
+              <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
+                <Link href="/" className="btn btn-primary">Volver al inicio</Link>
+                <SignOutButton />
+              </div>
+            </>
+          )}
         </div>
-      </div>
-    </main>
+      </main>
+    </>
   );
+}
+`;
+writeFile(path.join(baseRoot, "components/PanelGuardClient.tsx"), panelGuardClientTsx);
+
+const panelEspecialistaPageTsx = `import { PanelGuardClient } from "${hasSrcApp ? "@/components/PanelGuardClient" : "../../../components/PanelGuardClient"}";
+export const dynamic = "force-dynamic";
+export default function PanelEspecialistaPage() {
+  return <PanelGuardClient expected="specialist" />;
 }
 `;
 writeFile(path.join(appRoot, "panel/especialista/page.tsx"), panelEspecialistaPageTsx);
 
-const panelClientePageTsx = `import Link from "next/link";
-import { redirect } from "next/navigation";
-import { createServerSupabaseClient, isSupabaseServerConfigured } from "${hasSrcApp ? "@/lib/supabase/server" : "../../../lib/supabase/server"}";
-import { SignOutButton } from "${hasSrcApp ? "@/components/SignOutButton" : "../../../components/SignOutButton"}";
-
-export default async function PanelClientePage() {
-  if (!isSupabaseServerConfigured()) redirect("/acceso");
-  const supabase = await createServerSupabaseClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) redirect("/acceso");
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("full_name, account_role, country_code, local_currency, onboarding_completed")
-    .eq("id", user.id)
-    .single();
-
-  if (!profile?.onboarding_completed) redirect("/completar-perfil");
-  if (profile.account_role !== "client") redirect("/panel/especialista");
-
-  return (
-    <main className="container" style={{ padding: "3rem 1rem", maxWidth: "820px" }}>
-      <div className="auth-card">
-        <h1 className="auth-heading" style={{ fontSize: "1.7rem" }}>Panel Cliente conectado</h1>
-        <p className="auth-lead" style={{ margin: "0.5rem 0 1.25rem" }}>
-          Sesión activa en Supabase para <strong>{profile.full_name}</strong> · País: <strong>{profile.country_code}</strong> · Moneda local: <strong>{profile.local_currency}</strong> (y USD internacional).
-        </p>
-        <p style={{ color: "var(--text-secondary)", marginBottom: "1.5rem" }}>
-          La autenticación y la base de datos de Fase 5A están operativas. En la Fase 5C activaremos aquí el Dashboard de Cliente, Mis Proyectos (3 pestañas), Propuestas y Escrow.
-        </p>
-        <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
-          <Link href="/" className="btn btn-primary">Volver al inicio</Link>
-          <SignOutButton />
-        </div>
-      </div>
-    </main>
-  );
+const panelClientePageTsx = `import { PanelGuardClient } from "${hasSrcApp ? "@/components/PanelGuardClient" : "../../../components/PanelGuardClient"}";
+export const dynamic = "force-dynamic";
+export default function PanelClientePage() {
+  return <PanelGuardClient expected="client" />;
 }
 `;
 writeFile(path.join(appRoot, "panel/cliente/page.tsx"), panelClientePageTsx);
 
-const adminPageTsx = `import Link from "next/link";
-import { redirect } from "next/navigation";
-import { createServerSupabaseClient, isSupabaseServerConfigured } from "${hasSrcApp ? "@/lib/supabase/server" : "../../lib/supabase/server"}";
-import { SignOutButton } from "${hasSrcApp ? "@/components/SignOutButton" : "../../components/SignOutButton"}";
-
-export default async function AdminPage() {
-  if (!isSupabaseServerConfigured()) redirect("/acceso");
-  const supabase = await createServerSupabaseClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) redirect("/acceso");
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("full_name, is_admin, account_role")
-    .eq("id", user.id)
-    .single();
-
-  if (!profile?.is_admin) {
-    redirect(profile?.account_role === "client" ? "/panel/cliente" : "/panel/especialista");
-  }
-
-  return (
-    <main className="container" style={{ padding: "3rem 1rem", maxWidth: "820px" }}>
-      <div className="auth-card">
-        <h1 className="auth-heading" style={{ fontSize: "1.7rem" }}>Consola /admin conectada</h1>
-        <p className="auth-lead" style={{ margin: "0.5rem 0 1.25rem" }}>
-          Acceso administrativo verificado para <strong>{profile.full_name}</strong>.
-        </p>
-        <p style={{ color: "var(--text-secondary)", marginBottom: "1.5rem" }}>
-          En la Fase 5D conectaremos aquí los 5 módulos operativos: Pagos QR, Retiros, Disputas y Reseñas, Verificaciones y Auditoría.
-        </p>
-        <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
-          <Link href="/" className="btn btn-primary">Volver al inicio</Link>
-          <SignOutButton />
-        </div>
-      </div>
-    </main>
-  );
+const adminPageTsx = `import { PanelGuardClient } from "${hasSrcApp ? "@/components/PanelGuardClient" : "../../components/PanelGuardClient"}";
+export const dynamic = "force-dynamic";
+export default function AdminPage() {
+  return <PanelGuardClient expected="admin" />;
 }
 `;
 writeFile(path.join(appRoot, "admin/page.tsx"), adminPageTsx);
@@ -1639,6 +1728,38 @@ if (fs.existsSync(headerPath)) {
 const globalsPath = path.join(cwd, appRoot, "globals.css");
 if (fs.existsSync(globalsPath)) {
   let css = fs.readFileSync(globalsPath, "utf8");
+  if (!css.includes(".password-input-wrap")) {
+    const pwdCss = `
+.password-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.password-input {
+  padding-right: 3rem;
+}
+.password-toggle-btn {
+  position: absolute;
+  right: 2px;
+  width: 44px;
+  height: 44px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.password-toggle-btn:hover {
+  color: var(--azure-deep);
+  background: var(--azure-soft);
+}
+`;
+    css += pwdCss;
+    fs.writeFileSync(globalsPath, css, "utf8");
+    console.log(`  ✓ ${path.join(appRoot, "globals.css")} (estilos de mostrar/ocultar contraseña añadidos)`);
+  }
   if (!css.includes("/* === FASE 5A: AUTH & ONBOARDING === */")) {
     const authCss = `
 
