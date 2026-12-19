@@ -62,15 +62,9 @@ export function Header({ theme, onToggleTheme, onOpenModal }: HeaderProps) {
             <span aria-hidden="true">{isDark ? "☀" : "☾"}</span>
             <span>{isDark ? "Claro" : "Oscuro"}</span>
           </button>
-          {onOpenModal ? (
-            <button type="button" className="btn btn-ghost" onClick={() => onOpenModal("login")}>
-              Iniciar sesión
-            </button>
-          ) : (
-            <Link href="/#inicio" className="btn btn-ghost">
-              Inicio
-            </Link>
-          )}
+          <Link href="/acceso" className="btn btn-ghost" aria-current={pathname === "/acceso" ? "page" : undefined}>
+            Iniciar sesión
+          </Link>
           <Link href="/publicar" className="btn btn-primary">
             Publicar proyecto
           </Link>
@@ -112,18 +106,9 @@ export function Header({ theme, onToggleTheme, onOpenModal }: HeaderProps) {
             <li><Link href="/publicar" onClick={() => setMenuOpen(false)}>Constructor de hitos</Link></li>
           </ul>
           <div className="mobile-drawer-actions">
-            {onOpenModal && (
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onOpenModal("login");
-                }}
-              >
-                Iniciar sesión
-              </button>
-            )}
+            <Link href="/acceso" className="btn btn-secondary" onClick={() => setMenuOpen(false)}>
+              Iniciar sesión
+            </Link>
             <Link href="/publicar" className="btn btn-primary" onClick={() => setMenuOpen(false)}>
               Publicar proyecto
             </Link>
