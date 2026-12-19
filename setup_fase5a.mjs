@@ -973,12 +973,12 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState, FormEvent } from "react";
 import { Header } from "./Header";
-import { useOficioUi } from "../lib/use-oficio-ui";
+import { useOficioThemeAndToast } from "../lib/use-oficio-ui";
 import { LATAM_COUNTRIES, getCurrencyForCountry } from "../lib/currencies";
 import { createClient, isSupabaseConfigured } from "../lib/supabase/client";
 
 export function AuthPageClient() {
-  const { theme, toggleTheme } = useOficioUi();
+  const { theme, toggleTheme } = useOficioThemeAndToast();
   const router = useRouter();
   const searchParams = useSearchParams();
   const initialTab = searchParams.get("modo") === "registro" ? "register" : "login";
@@ -1280,12 +1280,12 @@ const onboardingClientTsx = `"use client";
 import { useRouter } from "next/navigation";
 import { useState, FormEvent } from "react";
 import { Header } from "./Header";
-import { useOficioUi } from "../lib/use-oficio-ui";
+import { useOficioThemeAndToast } from "../lib/use-oficio-ui";
 import { LATAM_COUNTRIES, getCurrencyForCountry } from "../lib/currencies";
 import { createClient } from "../lib/supabase/client";
 
 export function OnboardingClient({ initialName }: { initialName: string }) {
-  const { theme, toggleTheme } = useOficioUi();
+  const { theme, toggleTheme } = useOficioThemeAndToast();
   const router = useRouter();
   const [accountRole, setAccountRole] = useState<"specialist" | "client">("specialist");
   const [fullName, setFullName] = useState(initialName);

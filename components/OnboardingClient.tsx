@@ -3,12 +3,12 @@
 import { useRouter } from "next/navigation";
 import { useState, FormEvent } from "react";
 import { Header } from "./Header";
-import { useOficioUi } from "../lib/use-oficio-ui";
+import { useOficioThemeAndToast } from "../lib/use-oficio-ui";
 import { LATAM_COUNTRIES, getCurrencyForCountry } from "../lib/currencies";
 import { createClient } from "../lib/supabase/client";
 
 export function OnboardingClient({ initialName }: { initialName: string }) {
-  const { theme, toggleTheme } = useOficioUi();
+  const { theme, toggleTheme } = useOficioThemeAndToast();
   const router = useRouter();
   const [accountRole, setAccountRole] = useState<"specialist" | "client">("specialist");
   const [fullName, setFullName] = useState(initialName);
